@@ -3615,6 +3615,7 @@ a { color: var(--primary-text); }
                     <option value="apology">اعتذار / معالجة مشكلة</option>
                     <option value="thanks">شكر وتقدير</option>
                     <option value="auth">خطاب تفويض / اعتماد</option>
+                    <option value="leave">طلب إجازة</option>
                     <option value="custom">رسالة مخصصة</option>
                   </select>
                 </div>
@@ -3842,7 +3843,7 @@ a { color: var(--primary-text); }
   <!-- Modal & Toast Roots -->
   <div id="modalRoot"></div>
   <div id="toastContainer" class="toast-container"></div>
-                    <!-- p0p App Core (inlined so GitHub Pages always loads design & scripts identically) -->
+                        <!-- p0p App Core (inlined so GitHub Pages always loads design & scripts identically) -->
   <script>
 /* === db.js === */
 /* p0p — IndexedDB Persistence & Settings Store */
@@ -8145,6 +8146,7 @@ a { color: var(--primary-text); }
           apology: 'نود الاعتذار الصادق عن أي إزعاج قد تسببنا به بخصوص هذا الأمر، ونؤكد حرصنا الكامل على معالجة الموقف فوراً:',
           thanks: 'نتقدم لسيادتكم بخالص الشكر والتقدير على تعاونكم المثمر ودعمكم المستمر معنا:',
           auth: 'نفيدكم بأننا قد فوّضنا المذكور بياناته أدناه لتمثيلنا وإنهاء الإجراءات اللازمة بخصوص الموضوع المشار إليه:',
+          leave: 'أرجو من سيادتكم التكرم بالموافقة على منحي إجازة وفقاً للتفاصيل الموضحة أدناه:',
           custom: 'نكتب لسيادتكم بخصوص الموضوع الموضح أعلاه:'
         },
         dateLbl: 'التاريخ', subjLbl: 'الموضوع', toLbl: 'إلى'
@@ -8163,6 +8165,7 @@ a { color: var(--primary-text); }
           apology: 'Please accept our sincere apologies for any inconvenience caused regarding this matter. We are committed to resolving it promptly:',
           thanks: 'Thank you very much for your continued support and productive cooperation on this matter:',
           auth: 'This letter serves to formally authorize the representative mentioned below to act on our behalf regarding:',
+          leave: 'I am writing to formally request leave as per the details outlined below:',
           custom: 'I am writing to you regarding the above-mentioned subject:'
         },
         dateLbl: 'Date', subjLbl: 'Subject', toLbl: 'To'
@@ -8181,6 +8184,7 @@ a { color: var(--primary-text); }
           apology: 'Nous vous présentons nos sincères excuses pour tout désagrément occasionné et nous nous engageons à y remédier rapidement :',
           thanks: 'Nous tenons à vous remercier vivement pour votre précieuse collaboration et votre confiance :',
           auth: 'Par la présente, nous autorisons la personne mentionnée ci-dessous à agir en notre nom concernant :',
+          leave: 'Je vous prie de bien vouloir m’accorder un congé selon les détails suivants :',
           custom: 'Je vous écris au sujet mentionné ci-dessus :'
         },
         dateLbl: 'Date', subjLbl: 'Objet', toLbl: 'À'
@@ -8199,6 +8203,7 @@ a { color: var(--primary-text); }
           apology: 'Le pedimos sinceras disculpas por cualquier inconveniente ocasionado y confirmamos que estamos atendiendo el tema de inmediato:',
           thanks: 'Agradecemos sinceramente su valiosa colaboración y apoyo constante:',
           auth: 'Por la presente autorizamos a la persona indicada abajo a actuar en nuestro nombre respecto a:',
+          leave: 'Por medio de la presente solicito atentamente un permiso de ausencia según los siguientes detalles:',
           custom: 'Le escribo en relación con el asunto mencionado:'
         },
         dateLbl: 'Fecha', subjLbl: 'Asunto', toLbl: 'Para'
@@ -8231,7 +8236,10 @@ a { color: var(--primary-text); }
     }
     lines.push('');
     lines.push(closing);
-    if (sender) lines.push(sender);
+    if (sender) {
+      lines.push('');
+      lines.push(sender);
+    }
     return lines.join('\n');
   }
 
@@ -8253,15 +8261,30 @@ a { color: var(--primary-text); }
     }
   }
 
+  function buildLetterBlocksHtml(content, align) {
+    const esc = UI().escapeHtml;
+    const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    return blocks.map((block, idx) => {
+      const isLast = idx === blocks.length - 1;
+      const isMeta = idx === 0 && /^(التاريخ|الموضوع|إلى|Date|Subject|To|Objet|À|Fecha|Asunto|Para)\s*:/i.test(block);
+      if (isMeta) {
+        return `<div style="background:#f0fdfa;border:1pt solid #99f6e4;border-${align === 'right' ? 'right' : 'left'}:4pt solid #0f766e;border-radius:6px;padding:10pt 14pt;margin:0 0 16pt;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;line-height:1.8;white-space:pre-wrap;color:#0f172a;">${esc(block)}</div>`;
+      }
+      if (isLast && blocks.length >= 3 && block.length <= 70 && !block.includes('\n')) {
+        return `<div style="margin-top:26pt;text-align:${align === 'right' ? 'left' : 'right'};font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f766e;border-top:1.5pt dashed #cbd5e1;padding-top:10pt;display:inline-block;min-width:180pt;">${esc(block)}</div>`;
+      }
+      return `<p style="margin:0 0 13pt;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;line-height:1.85;white-space:pre-wrap;color:#0f172a;text-align:${align};">${esc(block)}</p>`;
+    }).join('');
+  }
+
   function exportDoc({ title, body, lang = 'ar', filenameBase = 'p0p-assistant' }) {
     const content = String(body || '').trim();
     if (!content) { UI().toast('لا يوجد محتوى لتصديره.', 'warn'); return; }
     const esc = UI().escapeHtml;
     const dir = isRtlText(content, lang) ? 'rtl' : 'ltr';
     const align = dir === 'rtl' ? 'right' : 'left';
-    const paras = content.split(/\n{2,}/).map((block) =>
-      `<p style="margin:0 0 10pt;font-size:12pt;line-height:1.7;white-space:pre-wrap;">${esc(block)}</p>`
-    ).join('');
+    const bodyHtml = buildLetterBlocksHtml(content, align);
+    const dateStr = UI().todayDMY();
 
     const html = `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="${dir === 'rtl' ? 'ar' : lang}" dir="${dir}">
@@ -8269,15 +8292,30 @@ a { color: var(--primary-text); }
 <meta charset="UTF-8">
 <title>${esc(title || 'p0p Assistant')}</title>
 <style>
-  body { font-family: 'Cairo', 'Times New Roman', Arial, sans-serif; direction: ${dir}; text-align: ${align}; color: #0f172a; margin: 24pt; }
-  h1 { font-size: 16pt; color: #0f766e; border-bottom: 2pt solid #0f766e; padding-bottom: 6pt; margin: 0 0 14pt; }
-  .meta { font-size: 9pt; color: #64748b; margin-top: 20pt; border-top: 1pt solid #cbd5e1; padding-top: 6pt; }
+  @page { size: A4; margin: 16mm; }
+  body { font-family: Arial, Tahoma, sans-serif; font-size: 16pt; font-weight: bold; direction: ${dir}; text-align: ${align}; color: #0f172a; margin: 0; padding: 0; }
+  .frame { border: 2pt solid #0f766e; padding: 20pt 22pt; }
+  .hdr { width: 100%; border-collapse: collapse; background-color: #0f766e; color: #ffffff; margin-bottom: 18pt; }
+  .hdr td { padding: 12pt 16pt; vertical-align: middle; font-family: Arial, sans-serif; font-weight: bold; }
+  .ftr { margin-top: 26pt; padding-top: 8pt; border-top: 1.5pt solid #0f766e; font-size: 10pt; font-weight: bold; color: #475569; width: 100%; border-collapse: collapse; }
 </style>
 </head>
 <body>
-  ${title ? `<h1>${esc(title)}</h1>` : ''}
-  ${paras}
-  <div class="meta">تم الإنشاء عبر p0p Assistant — ${esc(UI().todayDMY())}</div>
+  <div class="frame">
+    <table class="hdr" cellpadding="0" cellspacing="0">
+      <tr>
+        <td style="font-size:19pt;color:#ffffff;text-align:${align};">${esc(title || 'p0p Assistant')}</td>
+        <td style="font-size:12pt;color:#e6f7f5;text-align:${align === 'right' ? 'left' : 'right'};white-space:nowrap;">${esc(dateStr)}</td>
+      </tr>
+    </table>
+    <div>${bodyHtml}</div>
+    <table class="ftr" cellpadding="0" cellspacing="0">
+      <tr>
+        <td style="text-align:${align};color:#0f766e;">p0p Assistant</td>
+        <td style="text-align:${align === 'right' ? 'left' : 'right'};color:#64748b;">${esc(dateStr)}</td>
+      </tr>
+    </table>
+  </div>
 </body>
 </html>`;
 
@@ -8294,46 +8332,73 @@ a { color: var(--primary-text); }
     const dir = isRtlText(content, lang) ? 'rtl' : 'ltr';
     const align = dir === 'rtl' ? 'right' : 'left';
     const fname = `${UI().sanitizeFilename(filenameBase, 'p0p-assistant')}.pdf`;
+    const dateStr = UI().todayDMY();
+    const bodyHtml = buildLetterBlocksHtml(content, align);
 
-    const wrap = document.createElement('div');
-    wrap.style.cssText = `background:#ffffff;color:#0f172a;padding:26px 28px;font-family:'Cairo','Times New Roman',Tahoma,Arial,sans-serif;direction:${dir};text-align:${align};line-height:1.75;width:720px;`;
-    wrap.innerHTML = `
-      <div style="border-bottom:3px solid #0f766e;padding-bottom:10px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-        <strong style="font-size:16pt;color:#0f766e;">${esc(title || 'p0p Assistant')}</strong>
-        <span style="font-size:9pt;color:#64748b;">${esc(UI().todayDMY())}</span>
-      </div>
-      <div style="font-size:11.5pt;white-space:pre-wrap;color:#0f172a;">${esc(content)}</div>
-      <div style="margin-top:24px;padding-top:8px;border-top:1px solid #cbd5e1;font-size:8.5pt;color:#64748b;display:flex;justify-content:space-between;">
-        <span>p0p Assistant</span>
-        <span>${esc(UI().todayDMY())}</span>
-      </div>
+    const prevScrollY = window.scrollY || 0;
+    const prevScrollX = window.scrollX || 0;
+    window.scrollTo(0, 0);
+
+    // Build plain block A4 container (no flex/box-shadow/overflow:hidden so html2canvas renders 100% reliably on RTL & mobile)
+    const overlay = document.createElement('div');
+    overlay.setAttribute('dir', 'ltr');
+    overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;min-height:100vh;z-index:99999;background:rgba(15,23,42,0.6);padding:18px 8px;box-sizing:border-box;direction:ltr;text-align:left;';
+
+    const hint = document.createElement('div');
+    hint.textContent = 'جاري تجهيز ملف PDF...';
+    hint.style.cssText = 'color:#fff;font-family:Arial,sans-serif;font-weight:bold;font-size:14px;text-align:center;margin-bottom:10px;direction:rtl;';
+    overlay.appendChild(hint);
+
+    const sheet = document.createElement('div');
+    sheet.setAttribute('dir', dir);
+    sheet.style.cssText = `background:#ffffff;color:#0f172a;width:710px;margin:0 auto;box-sizing:border-box;border:2.5px solid #0f766e;padding:24px 26px;font-family:Arial,Tahoma,sans-serif;font-size:16pt;font-weight:bold;direction:${dir};text-align:${align};`;
+    sheet.innerHTML = `
+      <table style="width:100%;border-collapse:collapse;background:#0f766e;color:#ffffff;margin:0 0 20px;">
+        <tr>
+          <td style="padding:14px 18px;font-family:Arial,sans-serif;font-size:20pt;font-weight:bold;color:#ffffff;text-align:${align};vertical-align:middle;">${esc(title || 'p0p Assistant')}</td>
+          <td style="padding:14px 18px;width:130px;text-align:${align === 'right' ? 'left' : 'right'};vertical-align:middle;white-space:nowrap;">
+            <span style="display:inline-block;background:#ffffff;color:#0f766e;font-family:Arial,sans-serif;font-size:12pt;font-weight:bold;padding:5px 12px;border-radius:4px;">${esc(dateStr)}</span>
+          </td>
+        </tr>
+      </table>
+      <div style="min-height:620px;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f172a;direction:${dir};text-align:${align};">${bodyHtml}</div>
+      <table style="width:100%;border-collapse:collapse;margin-top:26px;border-top:2px solid #0f766e;">
+        <tr>
+          <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#0f766e;text-align:${align};">p0p Assistant</td>
+          <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#64748b;text-align:${align === 'right' ? 'left' : 'right'};">${esc(dateStr)}</td>
+        </tr>
+      </table>
     `;
+    overlay.appendChild(sheet);
+    document.body.appendChild(overlay);
 
-    // Temporarily mount off-screen so html2canvas renders crisp Arabic shaping
-    wrap.style.position = 'fixed';
-    wrap.style.left = '-9999px';
-    wrap.style.top = '0';
-    document.body.appendChild(wrap);
+    // Wait for browser layout & paint so html2canvas never captures a blank canvas
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 180))));
 
     try {
       if (window.html2pdf) {
-        UI().toast('جاري تجهيز ملف PDF...');
         const opt = {
-          margin: [10, 10, 10, 10],
+          margin: [8, 8, 8, 8],
           filename: fname,
-          image: { type: 'jpeg', quality: 0.96 },
-          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: '#ffffff',
+            scrollX: 0,
+            scrollY: 0,
+            windowWidth: 740
+          },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+          pagebreak: { mode: ['css', 'legacy'] }
         };
-        const blob = await window.html2pdf().set(opt).from(wrap).outputPdf('blob');
+        const blob = await window.html2pdf().set(opt).from(sheet).outputPdf('blob');
         EXP().downloadBlob(blob, fname);
         UI().toast(`تم تحميل ملف PDF: ${fname}`);
       } else {
-        // Print fallback: open clean print window
         const w = window.open('', '_blank');
         if (w) {
-          w.document.write(`<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><title>${esc(title || 'p0p Assistant')}</title></head><body style="margin:0;padding:12px;">${wrap.innerHTML}<script>setTimeout(()=>window.print(),200)<\/script></body></html>`);
+          w.document.write(`<!DOCTYPE html><html dir="${dir}"><head><meta charset="UTF-8"><title>${esc(title || 'p0p Assistant')}</title><style>@page{size:A4;margin:8mm;}body{margin:0;padding:0;font-family:Arial,sans-serif;font-weight:bold;}</style></head><body>${sheet.outerHTML}<script>setTimeout(()=>window.print(),200)<\/script></body></html>`);
           w.document.close();
         } else {
           UI().toast('مكتبة PDF غير محمّلة حالياً. صدّر الملف كـ Word أو اسمح بالنوافذ المنبثقة.', 'warn', 4500);
@@ -8342,7 +8407,8 @@ a { color: var(--primary-text); }
     } catch (err) {
       UI().toast('تعذّر تصدير PDF: ' + err.message, 'error');
     } finally {
-      wrap.remove();
+      overlay.remove();
+      window.scrollTo(prevScrollX, prevScrollY);
     }
   }
 
