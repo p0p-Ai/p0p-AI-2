@@ -3662,6 +3662,22 @@ a { color: var(--primary-text); }
                 <textarea class="textarea" id="asWrOutput" style="min-height:210px;" placeholder="سيظهر الإيميل أو الخطاب هنا..."></textarea>
               </div>
 
+              <!-- Attachments (Images / Medical Certificate / PDF) -->
+              <div style="margin-top:12px;padding:12px;border:1px dashed var(--border-strong);border-radius:12px;background:var(--surface-2);">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+                  <div>
+                    <strong style="font-size:0.88rem;">إرفاق صور أو ملفات إضافية (مثل شهادة مرضية أو PDF)</strong>
+                    <div class="hint">تُضاف تلقائياً كصفحات مرفقة داخل ملف الـ PDF وملف Word النهائي.</div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <input type="file" id="asWrAttachInput" accept="image/*,.pdf,application/pdf" multiple hidden>
+                    <button type="button" class="btn btn-sm btn-primary" id="asWrBtnAttach">📎 إرفاق صورة / PDF</button>
+                    <button type="button" class="btn btn-sm btn-ghost" id="asWrBtnClearAtt">مسح</button>
+                  </div>
+                </div>
+                <div id="asWrAttachList" style="display:flex;flex-wrap:wrap;margin-top:6px;"></div>
+              </div>
+
               <div class="as-export-bar">
                 <button type="button" class="btn btn-sm" id="asWrCopy">نسخ النص</button>
                 <button type="button" class="btn btn-sm btn-indigo" id="asWrExportDoc">تحميل Word (.doc)</button>
@@ -7860,6 +7876,7 @@ a { color: var(--primary-text); }
   let busy = false;
   let lastTransImage = null; // { dataUrl, mime }
   let lastSumImage = null;   // { dataUrl, mime }
+  let writerAttachments = []; // [{ id, name, size, kind: 'image'|'pdf', dataUrl, buffer }]
 
   function $(id) { return document.getElementById(id); }
 
@@ -8133,12 +8150,12 @@ a { color: var(--primary-text); }
 
     const T = {
       ar: {
-        greet: recipient ? `الأستاذ/ة ${recipient} المحترم/ة،` : 'السادة المحترمين،',
-        greetFriendly: recipient ? `أهلاً ${recipient}،` : 'مرحباً،',
+        greet: recipient ? `السيد الأستاذ ${recipient} المحترم،` : 'السادة المحترمين،',
+        greetFriendly: recipient ? `أهلاً أ. ${recipient}،` : 'مرحباً،',
         open: kind === 'letter' ? 'تحية طيبة وبعد،،،' : 'تحية طيبة،',
-        closeFormal: 'وتفضلوا بقبول فائق الاحترام والتقدير،',
-        closeFriendly: 'مع خالص التحية،',
-        closeDirect: 'شكراً لتعاونكم،',
+        closeFormal: 'وتفضلوا بقبول فائق الاحترام والتقدير.',
+        closeFriendly: 'مع خالص التحية والتقدير.',
+        closeDirect: 'شكراً جزيلاً لتعاونكم.',
         purposes: {
           rfq: 'نرجو من سيادتكم التكرم بإرسال عرض سعر تفصيلي يشمل الأسعار ومواعيد التسليم وشروط الدفع للبنود الموضحة أدناه:',
           offer: 'بالإشارة إلى طلبكم الكريم، يسعدنا أن نرفق لكم عرض السعر الخاص بالبنود والمواصفات المطلوبة على النحو التالي:',
@@ -8261,30 +8278,160 @@ a { color: var(--primary-text); }
     }
   }
 
-  function buildLetterBlocksHtml(content, align) {
-    const esc = UI().escapeHtml;
-    const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
-    return blocks.map((block, idx) => {
-      const isLast = idx === blocks.length - 1;
-      const isMeta = idx === 0 && /^(التاريخ|الموضوع|إلى|Date|Subject|To|Objet|À|Fecha|Asunto|Para)\s*:/i.test(block);
-      if (isMeta) {
-        return `<div style="background:#f0fdfa;border:1pt solid #99f6e4;border-${align === 'right' ? 'right' : 'left'}:4pt solid #0f766e;border-radius:6px;padding:10pt 14pt;margin:0 0 16pt;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;line-height:1.8;white-space:pre-wrap;color:#0f172a;">${esc(block)}</div>`;
-      }
-      if (isLast && blocks.length >= 3 && block.length <= 70 && !block.includes('\n')) {
-        return `<div style="margin-top:26pt;text-align:${align === 'right' ? 'left' : 'right'};font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f766e;border-top:1.5pt dashed #cbd5e1;padding-top:10pt;display:inline-block;min-width:180pt;">${esc(block)}</div>`;
-      }
-      return `<p style="margin:0 0 13pt;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;line-height:1.85;white-space:pre-wrap;color:#0f172a;text-align:${align};">${esc(block)}</p>`;
-    }).join('');
+  /* ---------------- Attachment Helpers ---------------- */
+  async function renderPdfFirstPageToPng(buffer) {
+    if (!window.pdfjsLib || !buffer) return null;
+    const job = (async () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = window.P0P.Parsers.VENDOR_URLS.pdfjsWorker;
+      const pdf = await window.pdfjsLib.getDocument({ data: buffer.slice(0) }).promise;
+      const page = await pdf.getPage(1);
+      const vp = page.getViewport({ scale: 1.5 });
+      const cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      return cv.toDataURL('image/png');
+    })();
+    try {
+      return await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 8000))]);
+    } catch { return null; }
   }
 
-  function exportDoc({ title, body, lang = 'ar', filenameBase = 'p0p-assistant' }) {
+  function renderAttachmentsList() {
+    const wrap = $('asWrAttachList');
+    if (!wrap) return;
+    if (!writerAttachments.length) {
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.innerHTML = writerAttachments.map((att, idx) => `
+      <div class="as-img-thumb-wrap" style="margin-top:6px;margin-left:6px;">
+        ${att.kind === 'image' && att.dataUrl
+          ? `<img src="${att.dataUrl}" alt="${UI().escapeHtml(att.name)}">`
+          : `<div style="width:44px;height:44px;border-radius:7px;background:var(--pdf-soft);color:var(--pdf);display:grid;place-items:center;font-weight:800;font-size:0.75rem;border:1px solid var(--pdf-border);">PDF</div>`
+        }
+        <div style="min-width:0;max-width:190px;">
+          <div style="font-size:0.8rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right;">${UI().escapeHtml(att.name)}</div>
+          <div class="hint">${UI().formatBytes(att.size)} • مرفق ${idx + 1}</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" data-wr-del-att="${idx}" style="color:var(--danger);padding:4px 8px;">×</button>
+      </div>
+    `).join('');
+  }
+
+  async function addWriterAttachments(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    let added = 0;
+    for (const f of files) {
+      const isImg = f.type.startsWith('image/');
+      const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+      if (!isImg && !isPdf) continue;
+      if (isImg) {
+        const dataUrl = await fileToDataUrl(f);
+        writerAttachments.push({
+          id: 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          name: f.name, size: f.size, kind: 'image', dataUrl, buffer: null
+        });
+      } else {
+        const buffer = await f.arrayBuffer();
+        writerAttachments.push({
+          id: 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          name: f.name, size: f.size, kind: 'pdf', dataUrl: null, buffer
+        });
+      }
+      added++;
+    }
+    renderAttachmentsList();
+    if (added) UI().toast(`تم إرفاق ${added} ملف مع الخطاب!`);
+    else UI().toast('يرجى إرفاق صور (JPG/PNG/WEBP) أو ملفات PDF فقط.', 'warn');
+    // Render PDF first-page thumbnails in the background so attaching never blocks
+    writerAttachments
+      .filter((a) => a.kind === 'pdf' && !a.dataUrl && a.buffer)
+      .forEach((att) => {
+        renderPdfFirstPageToPng(att.buffer).then((png) => {
+          if (png && writerAttachments.includes(att)) { att.dataUrl = png; renderAttachmentsList(); }
+        });
+      });
+  }
+
+  function buildLetterBlocksHtml(content, align, attachments = []) {
+    const esc = UI().escapeHtml;
+    const dir = align === 'right' ? 'rtl' : 'ltr';
+    const blocks = content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    const out = blocks.map((block, idx) => {
+      const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      // Detect metadata block (Date / Subject / To) and render as clean 2-column table so colons never flip!
+      const isMeta = idx === 0 && lines.length >= 1 && lines.every((l) => /^(التاريخ|الموضوع|إلى|Date|Subject|To|Objet|À|Fecha|Asunto|Para)\s*:/i.test(l));
+      if (isMeta) {
+        const rows = lines.map((l) => {
+          const ci = l.indexOf(':');
+          const k = l.slice(0, ci).trim();
+          const v = l.slice(ci + 1).trim();
+          return `<tr>
+            <td style="width:92px;padding:6px 10px;font-family:Arial,sans-serif;font-size:15pt;font-weight:bold;color:#0f766e;text-align:${align};white-space:nowrap;border-bottom:1px solid #ccfbf1;" dir="${dir}">${esc(k)}:</td>
+            <td style="padding:6px 10px;font-family:Arial,sans-serif;font-size:15pt;font-weight:bold;color:#0f172a;text-align:${align};border-bottom:1px solid #ccfbf1;" dir="${dir}">${esc(v)}</td>
+          </tr>`;
+        }).join('');
+        return `<table style="width:100%;border-collapse:collapse;background:#f0fdfa;border:1.5px solid #99f6e4;margin:0 0 18px;" dir="${dir}">${rows}</table>`;
+      }
+      // Sender signature block ONLY when it's a short name after a closing sentence
+      const prevBlock = idx > 0 ? blocks[idx - 1] : '';
+      const isSignature = idx === blocks.length - 1 && blocks.length >= 3 && !block.includes('\n') && block.length <= 50 &&
+        /احترام|تحية|تعاونكم|Sincerely|regards|Cordialement|Atentamente|Saludos/i.test(prevBlock);
+      if (isSignature) {
+        return `<div style="margin-top:26px;text-align:${align === 'right' ? 'left' : 'right'};" dir="${dir}">
+          <div style="display:inline-block;min-width:170px;border-top:2px solid #0f766e;padding-top:8px;text-align:center;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f766e;" dir="${dir}">${esc(block)}</div>
+        </div>`;
+      }
+      return `<p style="margin:0 0 14px;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;line-height:1.85;white-space:pre-wrap;color:#0f172a;text-align:${align};word-break:break-word;" dir="${dir}">${esc(block)}</p>`;
+    });
+
+    // Neat Attachments list box on Page 1 if user attached files
+    if (attachments && attachments.length) {
+      const attTitle = dir === 'rtl' ? 'المرفقات:' : 'Attachments:';
+      out.push(`
+        <div style="margin-top:20px;padding:10px 14px;background:#f8fafc;border:1.5px solid #cbd5e1;font-family:Arial,sans-serif;font-size:12pt;font-weight:bold;color:#334155;text-align:${align};" dir="${dir}">
+          <div style="color:#0f766e;margin-bottom:4px;">${attTitle}</div>
+          ${attachments.map((a, i) => `<div>${i + 1}. ${esc(a.name)}</div>`).join('')}
+        </div>
+      `);
+    }
+    return out.join('');
+  }
+
+  function exportDoc({ title, body, lang = 'ar', filenameBase = 'p0p-assistant', attachments = [] }) {
     const content = String(body || '').trim();
     if (!content) { UI().toast('لا يوجد محتوى لتصديره.', 'warn'); return; }
     const esc = UI().escapeHtml;
     const dir = isRtlText(content, lang) ? 'rtl' : 'ltr';
     const align = dir === 'rtl' ? 'right' : 'left';
-    const bodyHtml = buildLetterBlocksHtml(content, align);
+    const bodyHtml = buildLetterBlocksHtml(content, align, attachments);
     const dateStr = UI().todayDMY();
+
+    // Append attachment pages inside Word document
+    const attPagesHtml = (attachments || []).map((att, idx) => {
+      const label = dir === 'rtl' ? `مرفق رقم ${idx + 1}: ${att.name}` : `Attachment ${idx + 1}: ${att.name}`;
+      if (att.dataUrl) {
+        return `
+          <div style="page-break-before:always;border:2pt solid #0f766e;padding:14pt;margin-top:14pt;">
+            <p style="font-family:Arial,sans-serif;font-size:13pt;font-weight:bold;color:#0f766e;margin:0 0 10pt;border-bottom:1.5pt solid #0f766e;padding-bottom:6pt;text-align:${align};">${esc(label)}</p>
+            <div style="text-align:center;"><img src="${att.dataUrl}" style="max-width:100%;height:auto;" alt="${esc(att.name)}"></div>
+          </div>
+        `;
+      }
+      if (att.kind === 'pdf') {
+        const note = dir === 'rtl' ? 'هذا المرفق ملف PDF — يتم دمج ملف PDF الأصلي كاملاً عند التصدير بصيغة PDF.' : 'This attachment is a PDF file — the original PDF is merged in full when exporting as PDF.';
+        return `
+          <div style="page-break-before:always;border:2pt solid #0f766e;padding:14pt;margin-top:14pt;">
+            <p style="font-family:Arial,sans-serif;font-size:13pt;font-weight:bold;color:#0f766e;margin:0 0 10pt;border-bottom:1.5pt solid #0f766e;padding-bottom:6pt;text-align:${align};">${esc(label)}</p>
+            <p style="font-family:Arial,sans-serif;font-size:12pt;font-weight:bold;color:#334155;text-align:${align};">${esc(note)}</p>
+          </div>
+        `;
+      }
+      return '';
+    }).join('');
 
     const html = `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="${dir === 'rtl' ? 'ar' : lang}" dir="${dir}">
@@ -8292,12 +8439,12 @@ a { color: var(--primary-text); }
 <meta charset="UTF-8">
 <title>${esc(title || 'p0p Assistant')}</title>
 <style>
-  @page { size: A4; margin: 16mm; }
+  @page { size: A4; margin: 14mm; }
   body { font-family: Arial, Tahoma, sans-serif; font-size: 16pt; font-weight: bold; direction: ${dir}; text-align: ${align}; color: #0f172a; margin: 0; padding: 0; }
-  .frame { border: 2pt solid #0f766e; padding: 20pt 22pt; }
+  .frame { border: 2pt solid #0f766e; padding: 18pt 20pt; }
   .hdr { width: 100%; border-collapse: collapse; background-color: #0f766e; color: #ffffff; margin-bottom: 18pt; }
   .hdr td { padding: 12pt 16pt; vertical-align: middle; font-family: Arial, sans-serif; font-weight: bold; }
-  .ftr { margin-top: 26pt; padding-top: 8pt; border-top: 1.5pt solid #0f766e; font-size: 10pt; font-weight: bold; color: #475569; width: 100%; border-collapse: collapse; }
+  .ftr { margin-top: 24pt; padding-top: 8pt; border-top: 1.5pt solid #0f766e; font-size: 10pt; font-weight: bold; color: #475569; width: 100%; border-collapse: collapse; }
 </style>
 </head>
 <body>
@@ -8316,6 +8463,7 @@ a { color: var(--primary-text); }
       </tr>
     </table>
   </div>
+  ${attPagesHtml}
 </body>
 </html>`;
 
@@ -8325,7 +8473,7 @@ a { color: var(--primary-text); }
     UI().toast(`تم تحميل ملف Word: ${fname}`);
   }
 
-  async function exportPdf({ title, body, lang = 'ar', filenameBase = 'p0p-assistant' }) {
+  async function exportPdf({ title, body, lang = 'ar', filenameBase = 'p0p-assistant', attachments = [] }) {
     const content = String(body || '').trim();
     if (!content) { UI().toast('لا يوجد محتوى لتصديره.', 'warn'); return; }
     const esc = UI().escapeHtml;
@@ -8333,50 +8481,66 @@ a { color: var(--primary-text); }
     const align = dir === 'rtl' ? 'right' : 'left';
     const fname = `${UI().sanitizeFilename(filenameBase, 'p0p-assistant')}.pdf`;
     const dateStr = UI().todayDMY();
-    const bodyHtml = buildLetterBlocksHtml(content, align);
+    const bodyHtml = buildLetterBlocksHtml(content, align, attachments);
+
+    // Separate image attachments (rendered inside HTML pages) from PDF attachments (merged via pdf-lib!)
+    const imgAtts = (attachments || []).filter((a) => a.kind === 'image' && a.dataUrl);
+    const pdfAtts = (attachments || []).filter((a) => a.kind === 'pdf' && a.buffer);
+
+    const imgPagesHtml = imgAtts.map((att, idx) => {
+      const label = dir === 'rtl' ? `مرفق رقم ${idx + 1}: ${att.name}` : `Attachment ${idx + 1}: ${att.name}`;
+      return `
+        <div style="page-break-before:always;break-before:page;border:2.5px solid #0f766e;padding:18px;background:#ffffff;box-sizing:border-box;width:100%;">
+          <div style="background:#0f766e;color:#ffffff;padding:10px 14px;font-family:Arial,sans-serif;font-size:13pt;font-weight:bold;text-align:${align};margin-bottom:14px;" dir="${dir}">${esc(label)}</div>
+          <div style="text-align:center;"><img src="${att.dataUrl}" style="max-width:100%;max-height:820px;height:auto;display:inline-block;border:1px solid #cbd5e1;" alt="${esc(att.name)}"></div>
+        </div>
+      `;
+    }).join('');
 
     const prevScrollY = window.scrollY || 0;
     const prevScrollX = window.scrollX || 0;
     window.scrollTo(0, 0);
 
-    // Build plain block A4 container (no flex/box-shadow/overflow:hidden so html2canvas renders 100% reliably on RTL & mobile)
+    // Flush-left full-width overlay so html2pdf NEVER shifts or crops the page horizontally!
     const overlay = document.createElement('div');
     overlay.setAttribute('dir', 'ltr');
-    overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;min-height:100vh;z-index:99999;background:rgba(15,23,42,0.6);padding:18px 8px;box-sizing:border-box;direction:ltr;text-align:left;';
-
-    const hint = document.createElement('div');
-    hint.textContent = 'جاري تجهيز ملف PDF...';
-    hint.style.cssText = 'color:#fff;font-family:Arial,sans-serif;font-weight:bold;font-size:14px;text-align:center;margin-bottom:10px;direction:rtl;';
-    overlay.appendChild(hint);
+    overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;max-width:740px;z-index:99999;background:#ffffff;padding:0;margin:0;box-sizing:border-box;direction:ltr;text-align:left;';
 
     const sheet = document.createElement('div');
-    sheet.setAttribute('dir', dir);
-    sheet.style.cssText = `background:#ffffff;color:#0f172a;width:710px;margin:0 auto;box-sizing:border-box;border:2.5px solid #0f766e;padding:24px 26px;font-family:Arial,Tahoma,sans-serif;font-size:16pt;font-weight:bold;direction:${dir};text-align:${align};`;
+    sheet.setAttribute('dir', 'ltr');
+    sheet.style.cssText = 'width:100%;box-sizing:border-box;background:#ffffff;color:#0f172a;padding:0;margin:0;font-family:Arial,Tahoma,sans-serif;';
     sheet.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;background:#0f766e;color:#ffffff;margin:0 0 20px;">
-        <tr>
-          <td style="padding:14px 18px;font-family:Arial,sans-serif;font-size:20pt;font-weight:bold;color:#ffffff;text-align:${align};vertical-align:middle;">${esc(title || 'p0p Assistant')}</td>
-          <td style="padding:14px 18px;width:130px;text-align:${align === 'right' ? 'left' : 'right'};vertical-align:middle;white-space:nowrap;">
-            <span style="display:inline-block;background:#ffffff;color:#0f766e;font-family:Arial,sans-serif;font-size:12pt;font-weight:bold;padding:5px 12px;border-radius:4px;">${esc(dateStr)}</span>
-          </td>
-        </tr>
-      </table>
-      <div style="min-height:620px;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f172a;direction:${dir};text-align:${align};">${bodyHtml}</div>
-      <table style="width:100%;border-collapse:collapse;margin-top:26px;border-top:2px solid #0f766e;">
-        <tr>
-          <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#0f766e;text-align:${align};">p0p Assistant</td>
-          <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#64748b;text-align:${align === 'right' ? 'left' : 'right'};">${esc(dateStr)}</td>
-        </tr>
-      </table>
+      <div style="border:2.5px solid #0f766e;padding:22px 24px;background:#ffffff;box-sizing:border-box;width:100%;direction:${dir};text-align:${align};" dir="${dir}">
+        <table style="width:100%;border-collapse:collapse;background:#0f766e;margin:0 0 20px;" dir="${dir}">
+          <tr>
+            <td style="padding:14px 16px;font-family:Arial,sans-serif;font-size:20pt;font-weight:bold;color:#ffffff;text-align:${align};vertical-align:middle;" dir="${dir}">${esc(title || 'p0p Assistant')}</td>
+            <td style="padding:14px 16px;width:130px;text-align:${align === 'right' ? 'left' : 'right'};vertical-align:middle;white-space:nowrap;">
+              <span style="display:inline-block;background:#ffffff;color:#0f766e;font-family:Arial,sans-serif;font-size:11.5pt;font-weight:bold;padding:5px 10px;border-radius:4px;">${esc(dateStr)}</span>
+            </td>
+          </tr>
+        </table>
+        <div style="min-height:600px;font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;color:#0f172a;direction:${dir};text-align:${align};" dir="${dir}">${bodyHtml}</div>
+        <table style="width:100%;border-collapse:collapse;margin-top:24px;border-top:2px solid #0f766e;" dir="${dir}">
+          <tr>
+            <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#0f766e;text-align:${align};">p0p Assistant</td>
+            <td style="padding-top:10px;font-family:Arial,sans-serif;font-size:10.5pt;font-weight:bold;color:#64748b;text-align:${align === 'right' ? 'left' : 'right'};">${esc(dateStr)}</td>
+          </tr>
+        </table>
+      </div>
+      ${imgPagesHtml}
     `;
     overlay.appendChild(sheet);
     document.body.appendChild(overlay);
 
-    // Wait for browser layout & paint so html2canvas never captures a blank canvas
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 180))));
+    // Wait for layout, fonts & attached images to decode cleanly
+    await Promise.race([
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 220)))),
+      new Promise((r) => setTimeout(r, 700))
+    ]);
 
     try {
       if (window.html2pdf) {
+        UI().toast('جاري تجهيز ملف PDF...');
         const opt = {
           margin: [8, 8, 8, 8],
           filename: fname,
@@ -8385,16 +8549,47 @@ a { color: var(--primary-text); }
             scale: 2,
             useCORS: true,
             backgroundColor: '#ffffff',
+            x: 0,
+            y: 0,
             scrollX: 0,
             scrollY: 0,
-            windowWidth: 740
+            onclone: (clonedDoc) => {
+              // Pin html2pdf's print container to the top-left of the clone so the
+              // capture never shifts/crops the page on wide screens or RTL layouts.
+              const cont = clonedDoc.querySelector('.html2pdf__container');
+              if (cont) {
+                cont.style.left = '0';
+                cont.style.right = 'auto';
+                cont.style.top = '0';
+                cont.style.margin = '0';
+              }
+            }
           },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
           pagebreak: { mode: ['css', 'legacy'] }
         };
-        const blob = await window.html2pdf().set(opt).from(sheet).outputPdf('blob');
-        EXP().downloadBlob(blob, fname);
-        UI().toast(`تم تحميل ملف PDF: ${fname}`);
+        let pdfBlob = await window.html2pdf().set(opt).from(sheet).outputPdf('blob');
+
+        // Merge any attached PDF files cleanly onto the end of the exported PDF!
+        if (pdfAtts.length && window.PDFLib) {
+          UI().toast('جاري دمج الملفات المرفقة داخل PDF...');
+          const mainBuf = await pdfBlob.arrayBuffer();
+          const merged = await window.PDFLib.PDFDocument.load(mainBuf);
+          for (const pa of pdfAtts) {
+            try {
+              const attDoc = await window.PDFLib.PDFDocument.load(pa.buffer.slice(0), { ignoreEncryption: true });
+              const copied = await merged.copyPages(attDoc, attDoc.getPageIndices());
+              copied.forEach((pg) => merged.addPage(pg));
+            } catch {}
+          }
+          const finalBytes = await merged.save();
+          pdfBlob = new Blob([finalBytes], { type: 'application/pdf' });
+        } else if (pdfAtts.length) {
+          UI().toast('ملفات PDF المرفقة لم تُدمج لأن مكتبة pdf-lib غير محمّلة — تحقق من الاتصال بالإنترنت.', 'warn', 4500);
+        }
+
+        EXP().downloadBlob(pdfBlob, fname);
+        UI().toast(`تم تحميل ملف PDF: ${fname}${attachments.length ? ` (مع ${attachments.length} مرفق)` : ''}`);
       } else {
         const w = window.open('', '_blank');
         if (w) {
@@ -8690,18 +8885,29 @@ a { color: var(--primary-text); }
     // Writer
     $('asWrRunOffline')?.addEventListener('click', runWriterOffline);
     $('asWrRunAI')?.addEventListener('click', runWriterAI);
+    $('asWrBtnAttach')?.addEventListener('click', () => $('asWrAttachInput')?.click());
+    $('asWrAttachInput')?.addEventListener('change', async (e) => { await addWriterAttachments(e.target.files); e.target.value = ''; });
+    $('asWrAttachList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-wr-del-att]');
+      if (!btn) return;
+      writerAttachments.splice(Number(btn.dataset.wrDelAtt), 1);
+      renderAttachmentsList();
+    });
+    $('asWrBtnClearAtt')?.addEventListener('click', () => { writerAttachments = []; renderAttachmentsList(); });
     $('asWrCopy')?.addEventListener('click', () => copyText($('asWrOutput').value));
     $('asWrExportDoc')?.addEventListener('click', () => exportDoc({
       title: $('asWrSubject').value.trim() || ($('asWrKind').value === 'letter' ? 'خطاب رسمي' : 'إيميل'),
       body: $('asWrOutput').value,
       lang: $('asWrLang').value,
-      filenameBase: $('asWrSubject').value.trim() || 'p0p-letter'
+      filenameBase: $('asWrSubject').value.trim() || 'p0p-letter',
+      attachments: writerAttachments
     }));
     $('asWrExportPdf')?.addEventListener('click', () => exportPdf({
       title: $('asWrSubject').value.trim() || ($('asWrKind').value === 'letter' ? 'خطاب رسمي' : 'إيميل'),
       body: $('asWrOutput').value,
       lang: $('asWrLang').value,
-      filenameBase: $('asWrSubject').value.trim() || 'p0p-letter'
+      filenameBase: $('asWrSubject').value.trim() || 'p0p-letter',
+      attachments: writerAttachments
     }));
 
     // Summarizer
