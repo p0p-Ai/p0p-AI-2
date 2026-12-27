@@ -39,6 +39,9 @@
   let lastTransImage = null; // { dataUrl, mime }
   let lastSumImage = null;   // { dataUrl, mime }
   let lastConvImage = null;  // { dataUrl, mime, name, size, width, height }
+  let piPdf = null;          // { name, size, bytes: Uint8Array, numPages }
+  let piResults = [];        // [{ page, blob, url, width, height, filename }]
+  let piRunToken = 0;
   let writerAttachments = []; // [{ id, name, size, kind: 'image'|'pdf', dataUrl, buffer }]
 
   function $(id) { return document.getElementById(id); }
@@ -748,6 +751,357 @@
     }
   }
 
+  /* ---------------- PDF -> Images (JPEG / PNG / WebP / BMP) ---------------- */
+  const PI_FORMATS = {
+    png:  { mime: 'image/png',  ext: 'png',  label: 'PNG',  lossy: false },
+    jpeg: { mime: 'image/jpeg', ext: 'jpg',  label: 'JPEG', lossy: true },
+    webp: { mime: 'image/webp', ext: 'webp', label: 'WebP', lossy: true },
+    bmp:  { mime: 'image/bmp',  ext: 'bmp',  label: 'BMP',  lossy: false }
+  };
+  const PI_MAX_DIM = 5000;
+  const PI_MAX_AREA = 24e6;
+
+  function piBaseName() {
+    const raw = piPdf?.name ? UI().stripExt(piPdf.name) : '';
+    return UI().sanitizeFilename(raw || 'pdf-document', 'pdf-document');
+  }
+
+  function piEnsurePdfJs() {
+    if (!window.pdfjsLib) {
+      throw new Error('مكتبة قراءة PDF (PDF.js) غير محمّلة حالياً. تحقق من الاتصال بالإنترنت ثم أعد المحاولة.');
+    }
+    const worker = window.P0P.Parsers?.VENDOR_URLS?.pdfjsWorker || 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = worker;
+  }
+
+  function piPdfErrorMessage(err) {
+    const name = err?.name || '';
+    if (name === 'PasswordException') return 'ملف PDF محمي بكلمة مرور — أزل الحماية أولاً ثم أعد المحاولة.';
+    if (name === 'InvalidPDFException') return 'الملف ليس ملف PDF صالحاً أو أنه تالف.';
+    return err?.message || 'تعذّر قراءة ملف PDF.';
+  }
+
+  function clearPiResults() {
+    piResults.forEach((r) => { try { URL.revokeObjectURL(r.url); } catch {} });
+    piResults = [];
+    const grid = $('asPiResults');
+    if (grid) grid.innerHTML = '';
+    $('asPiResultsHead')?.classList.add('hidden');
+  }
+
+  function renderPiFileInfo() {
+    const info = $('asPiFileInfo');
+    const clearBtn = $('asPiBtnClear');
+    if (!info) return;
+    if (!piPdf) {
+      info.classList.add('hidden');
+      clearBtn?.classList.add('hidden');
+      return;
+    }
+    info.classList.remove('hidden');
+    clearBtn?.classList.remove('hidden');
+    if ($('asPiFileName')) $('asPiFileName').textContent = piPdf.name;
+    if ($('asPiFileMeta')) $('asPiFileMeta').textContent = `${piPdf.numPages} صفحة • ${UI().formatBytes(piPdf.size || 0)}`;
+  }
+
+  function renderPiResults() {
+    const grid = $('asPiResults');
+    const head = $('asPiResultsHead');
+    if (!grid || !head) return;
+    if (!piResults.length) {
+      grid.innerHTML = '';
+      head.classList.add('hidden');
+      return;
+    }
+    grid.innerHTML = piResults.map((r, idx) => {
+      const ext = (r.filename.split('.').pop() || '').toUpperCase();
+      return `<div class="as-pi-card">
+        <div class="as-pi-card-thumb"><img src="${r.url}" alt="صفحة ${r.page}" loading="lazy"></div>
+        <div class="as-pi-card-body">
+          <div class="as-pi-card-title">صفحة ${r.page}</div>
+          <div class="as-pi-card-meta hint">${r.width}×${r.height} • ${UI().formatBytes(r.blob.size)}</div>
+          <button type="button" class="btn btn-sm btn-primary" data-pi-dl="${idx}">⬇ تحميل ${ext}</button>
+        </div>
+      </div>`;
+    }).join('');
+    head.classList.remove('hidden');
+    const totalSize = piResults.reduce((s, r) => s + (r.blob.size || 0), 0);
+    if ($('asPiResultsMeta')) {
+      $('asPiResultsMeta').textContent = `${piResults.length} صورة • الحجم الإجمالي ${UI().formatBytes(totalSize)}`;
+    }
+  }
+
+  async function handlePiPdfFile(file) {
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (!isPdf) {
+      UI().toast('يرجى اختيار ملف PDF.', 'warn');
+      return;
+    }
+    piRunToken++;
+    piPdf = null;
+    clearPiResults();
+    renderPiFileInfo();
+    try {
+      piEnsurePdfJs();
+      setStatus('asPiStatus', 'جاري قراءة ملف PDF...', 'info');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const doc = await window.pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+      const numPages = doc.numPages;
+      try { await doc.destroy(); } catch {}
+      piPdf = { name: file.name || 'document.pdf', size: file.size || bytes.length, bytes, numPages };
+      renderPiFileInfo();
+      setStatus('asPiStatus', `تم تحميل الملف (${numPages} صفحة) — اختر الصيغة والدقة ثم اضغط «تحويل PDF إلى صور».`, 'info');
+      UI().toast('تم تحميل ملف PDF — اضغط «تحويل PDF إلى صور».');
+    } catch (err) {
+      setStatus('asPiStatus', piPdfErrorMessage(err), 'err');
+      UI().toast(piPdfErrorMessage(err), 'error', 5000);
+    }
+  }
+
+  function resetPiAll() {
+    piRunToken++;
+    piPdf = null;
+    clearPiResults();
+    renderPiFileInfo();
+    setStatus('asPiStatus', '', 'info');
+  }
+
+  function canvasToBlob(canvas, mime, quality) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('تعذّر إنشاء الصورة.'))), mime, quality);
+    });
+  }
+
+  function encodeBmpFromCanvas(canvas) {
+    const w = canvas.width;
+    const h = canvas.height;
+    const rgba = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    const rowSize = Math.ceil((w * 3) / 4) * 4;
+    const pixelBytes = rowSize * h;
+    const buf = new ArrayBuffer(54 + pixelBytes);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    u8[0] = 0x42; u8[1] = 0x4d;
+    dv.setUint32(2, 54 + pixelBytes, true);
+    dv.setUint32(10, 54, true);
+    dv.setUint32(14, 40, true);
+    dv.setInt32(18, w, true);
+    dv.setInt32(22, h, true);
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 24, true);
+    dv.setUint32(34, pixelBytes, true);
+    dv.setInt32(38, 2835, true);
+    dv.setInt32(42, 2835, true);
+    for (let y = 0; y < h; y++) {
+      const srcRow = (h - 1 - y) * w * 4;
+      let dst = 54 + y * rowSize;
+      for (let x = 0; x < w; x++) {
+        const i = srcRow + x * 4;
+        u8[dst++] = rgba[i + 2];
+        u8[dst++] = rgba[i + 1];
+        u8[dst++] = rgba[i];
+      }
+    }
+    return new Blob([buf], { type: 'image/bmp' });
+  }
+
+  function piFormat() {
+    return PI_FORMATS[$('asPiFormat')?.value] || PI_FORMATS.png;
+  }
+
+  function syncPiQualityState() {
+    const q = $('asPiQuality');
+    const f = piFormat();
+    if (q) q.disabled = !f.lossy;
+  }
+
+  async function runPdfToImages() {
+    if (busy) return;
+    if (!piPdf) {
+      UI().toast('اختر ملف PDF أولاً.', 'warn');
+      return;
+    }
+    const fmt = piFormat();
+    const dpi = Math.max(36, Math.min(450, parseInt($('asPiDpi')?.value || '150', 10) || 150));
+    const quality = Math.max(0.3, Math.min(1, parseFloat($('asPiQuality')?.value || '0.92') || 0.92));
+    const pages = EXP().parsePageRanges($('asPiPages')?.value || '', piPdf.numPages);
+    const token = ++piRunToken;
+    clearPiResults();
+    setBusy(true);
+    let pdf = null;
+    try {
+      piEnsurePdfJs();
+      setStatus('asPiStatus', 'جاري تجهيز قارئ PDF...', 'info');
+      await new Promise((r) => setTimeout(r, 30));
+      pdf = await window.pdfjsLib.getDocument({ data: piPdf.bytes.slice(0) }).promise;
+      const base = piBaseName();
+      const total = pages.length;
+      for (let i = 0; i < total; i++) {
+        if (token !== piRunToken) return;
+        const pageNum = pages[i] + 1;
+        setStatus('asPiStatus', `جاري تحويل الصفحة ${pageNum} إلى صورة ${fmt.label} (${i + 1} من ${total})...`, 'info');
+        await new Promise((r) => setTimeout(r, 0));
+        const page = await pdf.getPage(pageNum);
+        const baseVp = page.getViewport({ scale: 1 });
+        const scale = Math.min(
+          dpi / 72,
+          PI_MAX_DIM / baseVp.width,
+          PI_MAX_DIM / baseVp.height,
+          Math.sqrt(PI_MAX_AREA / (baseVp.width * baseVp.height))
+        );
+        const vp = page.getViewport({ scale });
+        const w = Math.max(1, Math.round(vp.width));
+        const h = Math.max(1, Math.round(vp.height));
+        const cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        try { page.cleanup(); } catch {}
+        let blob;
+        if (fmt.mime === 'image/bmp') {
+          blob = encodeBmpFromCanvas(cv);
+        } else {
+          blob = await canvasToBlob(cv, fmt.mime, fmt.lossy ? quality : undefined);
+          if (blob.type && blob.type !== fmt.mime) {
+            throw new Error(`المتصفح لا يدعم إنشاء صور ${fmt.label}. اختر صيغة أخرى مثل PNG أو JPEG.`);
+          }
+        }
+        cv.width = 0;
+        cv.height = 0;
+        if (token !== piRunToken) return;
+        const filename = `${base}-page-${pageNum}.${fmt.ext}`;
+        piResults.push({ page: pageNum, blob, url: URL.createObjectURL(blob), width: w, height: h, filename });
+        renderPiResults();
+      }
+      setStatus('asPiStatus', `تم تحويل ${total} صفحة إلى صور ${fmt.label} بنجاح ✓ — حمّل الصور من الأسفل (فرديًا أو كملف ZIP).`, 'ok');
+      UI().toast(`تم تحويل PDF إلى ${total} صورة ${fmt.label}!`);
+    } catch (err) {
+      if (token === piRunToken) {
+        const msg = piPdfErrorMessage(err);
+        setStatus('asPiStatus', msg, 'err');
+        UI().toast(msg, 'error', 5000);
+      }
+    } finally {
+      try { if (pdf) await pdf.destroy(); } catch {}
+      setBusy(false);
+    }
+  }
+
+  function downloadPiResult(idx) {
+    const r = piResults[idx];
+    if (!r) return;
+    EXP().downloadBlob(r.blob, r.filename);
+    UI().toast(`تم تحميل: ${r.filename}`);
+  }
+
+  let piCrcTable = null;
+  function piCrc32(u8) {
+    if (!piCrcTable) {
+      piCrcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        piCrcTable[n] = c >>> 0;
+      }
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) crc = piCrcTable[(crc ^ u8[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  async function buildZipBlob(entries) {
+    const enc = new TextEncoder();
+    const files = [];
+    for (const e of entries) {
+      const data = new Uint8Array(await e.blob.arrayBuffer());
+      files.push({ nameBytes: enc.encode(e.name), data, crc: piCrc32(data) });
+    }
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+    const dosDate = (((now.getFullYear() - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+    const FLAGS = 0x0800;
+    let localSize = 0;
+    let centralSize = 0;
+    for (const f of files) {
+      localSize += 30 + f.nameBytes.length + f.data.length;
+      centralSize += 46 + f.nameBytes.length;
+    }
+    const out = new Uint8Array(localSize + centralSize + 22);
+    const dv = new DataView(out.buffer);
+    let off = 0;
+    const localOffsets = [];
+    for (const f of files) {
+      localOffsets.push(off);
+      dv.setUint32(off, 0x04034b50, true);
+      dv.setUint16(off + 4, 20, true);
+      dv.setUint16(off + 6, FLAGS, true);
+      dv.setUint16(off + 8, 0, true);
+      dv.setUint16(off + 10, dosTime, true);
+      dv.setUint16(off + 12, dosDate, true);
+      dv.setUint32(off + 14, f.crc, true);
+      dv.setUint32(off + 18, f.data.length, true);
+      dv.setUint32(off + 22, f.data.length, true);
+      dv.setUint16(off + 26, f.nameBytes.length, true);
+      dv.setUint16(off + 28, 0, true);
+      out.set(f.nameBytes, off + 30);
+      out.set(f.data, off + 30 + f.nameBytes.length);
+      off += 30 + f.nameBytes.length + f.data.length;
+    }
+    const cdStart = off;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      dv.setUint32(off, 0x02014b50, true);
+      dv.setUint16(off + 4, 20, true);
+      dv.setUint16(off + 6, 20, true);
+      dv.setUint16(off + 8, FLAGS, true);
+      dv.setUint16(off + 10, 0, true);
+      dv.setUint16(off + 12, dosTime, true);
+      dv.setUint16(off + 14, dosDate, true);
+      dv.setUint32(off + 16, f.crc, true);
+      dv.setUint32(off + 20, f.data.length, true);
+      dv.setUint32(off + 24, f.data.length, true);
+      dv.setUint16(off + 28, f.nameBytes.length, true);
+      dv.setUint16(off + 30, 0, true);
+      dv.setUint16(off + 32, 0, true);
+      dv.setUint16(off + 34, 0, true);
+      dv.setUint16(off + 36, 0, true);
+      dv.setUint32(off + 38, 0, true);
+      dv.setUint32(off + 42, localOffsets[i], true);
+      out.set(f.nameBytes, off + 46);
+      off += 46 + f.nameBytes.length;
+    }
+    dv.setUint32(off, 0x06054b50, true);
+    dv.setUint16(off + 4, 0, true);
+    dv.setUint16(off + 6, 0, true);
+    dv.setUint16(off + 8, files.length, true);
+    dv.setUint16(off + 10, files.length, true);
+    dv.setUint32(off + 12, centralSize, true);
+    dv.setUint32(off + 16, cdStart, true);
+    dv.setUint16(off + 20, 0, true);
+    return new Blob([out], { type: 'application/zip' });
+  }
+
+  async function downloadPiZip() {
+    if (!piResults.length) {
+      UI().toast('حوّل ملف PDF إلى صور أولاً.', 'warn');
+      return;
+    }
+    try {
+      UI().toast('جاري تجهيز ملف ZIP...');
+      const blob = await buildZipBlob(piResults.map((r) => ({ name: r.filename, blob: r.blob })));
+      const fname = `${piBaseName()}-images.zip`;
+      EXP().downloadBlob(blob, fname);
+      setStatus('asPiStatus', `تم تجهيز ${piResults.length} صورة داخل ملف ZIP ✓ (${fname})`, 'ok');
+      UI().toast(`تم تحميل: ${fname}`);
+    } catch (err) {
+      UI().toast('تعذّر إنشاء ملف ZIP: ' + err.message, 'error', 5000);
+    }
+  }
+
   /* ---------------- Attachment Helpers ---------------- */
   async function renderPdfFirstPageToPng(buffer) {
     if (!window.pdfjsLib || !buffer) return null;
@@ -1430,6 +1784,20 @@
     $('asCvExportExcel')?.addEventListener('click', exportConvExcel);
     $('asCvExportWord')?.addEventListener('click', exportConvWord);
     $('asCvExportPdf')?.addEventListener('click', exportConvPdf);
+
+    // PDF -> Images (JPEG / PNG / WebP / BMP)
+    $('asPiBtnPick')?.addEventListener('click', () => $('asPiFileInput')?.click());
+    $('asPiFileInput')?.addEventListener('change', async (e) => { await handlePiPdfFile(e.target.files?.[0]); e.target.value = ''; });
+    $('asPiBtnClear')?.addEventListener('click', () => { resetPiAll(); UI().toast('تمت إزالة ملف PDF.'); });
+    $('asPiRun')?.addEventListener('click', runPdfToImages);
+    $('asPiFormat')?.addEventListener('change', syncPiQualityState);
+    syncPiQualityState();
+    $('asPiResults')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pi-dl]');
+      if (!btn) return;
+      downloadPiResult(Number(btn.dataset.piDl));
+    });
+    $('asPiDownloadAll')?.addEventListener('click', downloadPiZip);
   }
 
   let initialized = false;
