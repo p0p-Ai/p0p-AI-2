@@ -2487,6 +2487,43 @@ a { color: var(--primary-text); }
   .as-lang-row { grid-template-columns: 1fr auto 1fr; }
 }
 
+/* Printed Image -> Excel / Word / PDF */
+.as-cv-preview-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  padding: 10px;
+  border: 2px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.as-cv-preview-box:hover,
+.as-cv-preview-box.dragover {
+  border-color: var(--ai);
+  background: color-mix(in srgb, var(--ai) 6%, var(--surface-2));
+}
+.as-cv-preview-box img {
+  max-width: 100%;
+  max-height: 300px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+.as-cv-table-wrap {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  overflow: auto;
+  max-height: 240px;
+}
+
 </style>
 
   <!-- Lightweight client-side PDF/Excel engines (cached offline by sw.js after first load) -->
@@ -3509,7 +3546,7 @@ a { color: var(--primary-text); }
                 <span class="as-hero-badge">✦ New</span>
                 <span class="badge ok" id="asAiModeBadge">الوضع المجاني / أوفلاين جاهز</span>
               </h2>
-              <p>مساعدك الذكي: ترجمة النصوص والصور (عربي / إنجليزي / فرنسي / إسباني)، كتابة الإيميلات والخطابات، وتلخيص النصوص والصور وتصديرها Word أو PDF.</p>
+              <p>مساعدك الذكي: ترجمة النصوص والصور (عربي / إنجليزي / فرنسي / إسباني)، كتابة الإيميلات والخطابات، تلخيص النصوص والصور، وتحويل الصور المطبوعة إلى Excel أو Word أو PDF.</p>
             </div>
           </div>
 
@@ -3518,6 +3555,7 @@ a { color: var(--primary-text); }
               <button type="button" class="seg-tab active" data-as-tab="translate">ترجمة النصوص والصور</button>
               <button type="button" class="seg-tab" data-as-tab="writer">كتابة إيميل / خطاب</button>
               <button type="button" class="seg-tab" data-as-tab="summarize">تلخيص النصوص والصور</button>
+              <button type="button" class="seg-tab" data-as-tab="imgconv">صورة مطبوعة ← Excel / Word / PDF</button>
             </div>
 
             <!-- TAB 1: TRANSLATE -->
@@ -3744,6 +3782,70 @@ a { color: var(--primary-text); }
                 <button type="button" class="btn btn-sm btn-indigo" id="asSumExportDoc">تحميل Word (.doc)</button>
                 <button type="button" class="btn btn-sm btn-pdf" id="asSumExportPdf">تحميل PDF</button>
               </div>
+            </div>
+
+            <!-- TAB 4: PRINTED IMAGE -> EXCEL / WORD / PDF -->
+            <div class="as-pane hidden" id="as-pane-imgconv">
+              <div class="form-grid cols-3" style="margin-bottom:12px;">
+                <div class="field">
+                  <label for="asCvLang">لغة الصورة المطبوعة</label>
+                  <select class="select" id="asCvLang">
+                    <option value="auto">تحديد تلقائي (عربي + إنجليزي)</option>
+                    <option value="ar">العربية</option>
+                    <option value="en">الإنجليزية (English)</option>
+                    <option value="fr">الفرنسية (Français)</option>
+                    <option value="es">الإسبانية (Español)</option>
+                  </select>
+                </div>
+                <div class="field full">
+                  <label>اختيار الصورة واستخراج النص</label>
+                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                    <input type="file" id="asCvFileInput" accept="image/*" hidden>
+                    <button type="button" class="btn btn-primary" id="asCvBtnPickImg">📷 اختيار صورة مطبوعة</button>
+                    <button type="button" class="btn btn-ai" id="asCvRun" data-as-action="1">استخراج النص والجدول (OCR)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="as-dual-grid">
+                <div class="field">
+                  <label>معاينة الصورة المطبوعة</label>
+                  <div class="as-cv-preview-box" id="asCvPreviewBox" title="اضغط لاختيار صورة أو اسحب الصورة وأفلتها هنا">
+                    <span class="hint" id="asCvPreviewHint">لم يتم اختيار صورة بعد — اضغط هنا أو اسحب صورة مطبوعة وأفلتها.</span>
+                    <img id="asCvPreviewImg" src="" alt="الصورة المطبوعة" style="display:none;">
+                  </div>
+                  <div class="as-img-thumb-wrap hidden" id="asCvFileInfoWrap">
+                    <div style="min-width:0;max-width:220px;">
+                      <div style="font-size:0.8rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right;" id="asCvFileName"></div>
+                      <div class="hint" id="asCvFileMeta"></div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-ghost" id="asCvBtnClearImg" style="color:var(--danger);">إزالة</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <label for="asCvOutput">النص / الجدول المستخرج (قابل للتعديل)</label>
+                    <span class="hint" id="asCvStats"></span>
+                  </div>
+                  <textarea class="textarea" id="asCvOutput" style="min-height:260px;" placeholder="اضغط «استخراج النص والجدول (OCR)» ليظهر النص أو الجدول هنا..."></textarea>
+                  <div class="hint" style="margin-top:6px;">للتحويل إلى Excel: كل سطر = صف، والأعمدة مفصولة بـ Tab أو مسافتين. يمكنك تعديل النص قبل التحميل.</div>
+                </div>
+              </div>
+
+              <div class="as-cv-table-wrap hidden" id="asCvTableWrap">
+                <div class="hint" style="margin:0 0 6px;">معاينة الجدول المكتشف (أول 20 صف):</div>
+                <div id="asCvTablePreview"></div>
+              </div>
+
+              <div class="as-status info hidden" id="asCvStatus"></div>
+
+              <div class="as-export-bar">
+                <button type="button" class="btn btn-sm" id="asCvCopy">نسخ النص</button>
+                <button type="button" class="btn btn-sm btn-primary" id="asCvExportExcel">تحميل Excel (.xlsx)</button>
+                <button type="button" class="btn btn-sm btn-indigo" id="asCvExportWord">تحميل Word (.doc)</button>
+                <button type="button" class="btn btn-sm btn-pdf" id="asCvExportPdf">تحميل PDF</button>
+              </div>
+              <div class="hint" style="margin-top:8px;">ملف PDF يُنشأ بمقاس A4 من الصورة الأصلية كاملةً بنفس شكلها المطبوع. أما Excel وWord فيُبنيان من النص/الجدول المستخرج أعلاه.</div>
             </div>
           </div>
         </section>
@@ -7876,6 +7978,7 @@ a { color: var(--primary-text); }
   let busy = false;
   let lastTransImage = null; // { dataUrl, mime }
   let lastSumImage = null;   // { dataUrl, mime }
+  let lastConvImage = null;  // { dataUrl, mime, name, size, width, height }
   let writerAttachments = []; // [{ id, name, size, kind: 'image'|'pdf', dataUrl, buffer }]
 
   function $(id) { return document.getElementById(id); }
@@ -7917,7 +8020,7 @@ a { color: var(--primary-text); }
     };
   }
 
-  async function callGemini({ prompt, imageDataUrl = null, imageMime = 'image/png', temperature = 0.35 }) {
+  async function callGemini({ prompt, imageDataUrl = null, imageMime = 'image/png', temperature = 0.35, maxOutputTokens = 2048 }) {
     const { key, model } = getGeminiConfig();
     if (!key) throw new Error('NO_GEMINI_KEY');
     const parts = [{ text: prompt }];
@@ -7939,7 +8042,7 @@ a { color: var(--primary-text); }
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts }],
-          generationConfig: { temperature, maxOutputTokens: 2048 }
+          generationConfig: { temperature, maxOutputTokens: maxOutputTokens }
         })
       });
       clearTimeout(timer);
@@ -8275,6 +8378,313 @@ a { color: var(--primary-text); }
       document.execCommand('copy');
       ta.remove();
       UI().toast('تم نسخ النص!');
+    }
+  }
+
+  /* ---------------- Printed Image -> Excel / Word / PDF ---------------- */
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('صيغة الصورة غير مدعومة.'));
+      img.src = src;
+    });
+  }
+
+  function convBaseName() {
+    const raw = lastConvImage?.name ? UI().stripExt(lastConvImage.name) : '';
+    return UI().sanitizeFilename(raw || 'printed-image', 'printed-image');
+  }
+
+  function imageToJpegDataUrl(dataUrl) {
+    return loadImageElement(dataUrl).then((img) => {
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth || img.width;
+      cv.height = img.naturalHeight || img.height;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0);
+      return cv.toDataURL('image/jpeg', 0.95);
+    });
+  }
+
+  function normalizeExtractedText(text) {
+    return String(text || '')
+      .replace(/\r/g, '')
+      .replace(/^```[a-zA-Z]*\s*\n?/, '')
+      .replace(/```\s*$/, '')
+      .split('\n')
+      .map((line) => {
+        const clean = line.replace(/[ \u00A0]+$/g, '').replace(/^[ \u00A0]+/g, '');
+        if (!clean) return '';
+        if (clean.includes('\t')) return clean.split('\t').map((c) => c.trim()).join('\t');
+        return clean.replace(/[ \u00A0]{2,}/g, '\t');
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function parseRowsFromText(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const rows = [];
+    let multiCount = 0;
+    for (const raw of lines) {
+      const line = raw.replace(/[ \u00A0]+$/g, '');
+      if (!line.trim()) continue;
+      let cells;
+      if (line.includes('\t')) cells = line.split('\t');
+      else {
+        const parts = line.split(/[ \u00A0]{2,}/);
+        cells = parts.length > 1 ? parts : [line];
+      }
+      const cleanCells = cells.map((c) => c.trim());
+      if (cleanCells.length > 1) multiCount++;
+      rows.push(cleanCells);
+    }
+    const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0) || 1;
+    const firstRawLen = rows[0]?.length || 0;
+    return {
+      rows: rows.map((r) => Array.from({ length: maxCols }, (_, i) => r[i] ?? '')),
+      maxCols,
+      multiCount,
+      firstRowFull: maxCols > 1 && firstRawLen === maxCols
+    };
+  }
+
+  function renderConvImagePreview() {
+    const img = $('asCvPreviewImg');
+    const hint = $('asCvPreviewHint');
+    const info = $('asCvFileInfoWrap');
+    if (!img || !hint || !info) return;
+    if (!lastConvImage) {
+      img.style.display = 'none';
+      img.removeAttribute('src');
+      hint.style.display = '';
+      info.classList.add('hidden');
+      if ($('asCvFileMeta')) $('asCvFileMeta').textContent = '';
+      return;
+    }
+    img.src = lastConvImage.dataUrl;
+    img.style.display = 'block';
+    hint.style.display = 'none';
+    info.classList.remove('hidden');
+    if ($('asCvFileName')) $('asCvFileName').textContent = lastConvImage.name;
+    if ($('asCvFileMeta')) {
+      const dims = lastConvImage.width && lastConvImage.height ? `${lastConvImage.width}×${lastConvImage.height} • ` : '';
+      $('asCvFileMeta').textContent = `${dims}${UI().formatBytes(lastConvImage.size || 0)}`;
+    }
+  }
+
+  function updateConvStats(parsed) {
+    const stat = $('asCvStats');
+    if (!stat) return;
+    const text = $('asCvOutput')?.value || '';
+    if (!text.trim()) { stat.textContent = ''; return; }
+    const p = parsed || parseRowsFromText(text);
+    stat.textContent = `${p.rows.length} سطر • ${p.maxCols} عمود`;
+  }
+
+  function renderConvTablePreview() {
+    const wrap = $('asCvTableWrap');
+    const host = $('asCvTablePreview');
+    if (!wrap || !host) return;
+    const text = $('asCvOutput')?.value || '';
+    const parsed = parseRowsFromText(text);
+    updateConvStats(parsed);
+    if (!text.trim() || parsed.maxCols < 2 || parsed.multiCount < 2) {
+      wrap.classList.add('hidden');
+      host.innerHTML = '';
+      return;
+    }
+    const esc = UI().escapeHtml;
+    host.innerHTML = `<table class="rpt-table" style="font-size:0.8rem;width:100%;"><tbody>${parsed.rows.slice(0, 20).map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    wrap.classList.remove('hidden');
+  }
+
+  async function handleConvImageFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      UI().toast('يرجى اختيار صورة (JPG / PNG / WEBP).', 'warn');
+      return;
+    }
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      const imgEl = await loadImageElement(dataUrl);
+      lastConvImage = {
+        dataUrl,
+        mime: file.type || 'image/png',
+        name: file.name || 'printed-image',
+        size: file.size || 0,
+        width: imgEl.naturalWidth || imgEl.width,
+        height: imgEl.naturalHeight || imgEl.height
+      };
+      renderConvImagePreview();
+      if ($('asCvOutput')) $('asCvOutput').value = '';
+      renderConvTablePreview();
+      setStatus('asCvStatus', '', 'info');
+      UI().toast('تم تحميل الصورة — اضغط «استخراج النص والجدول (OCR)».');
+    } catch (err) {
+      UI().toast(err.message || 'تعذّر قراءة الصورة.', 'error');
+    }
+  }
+
+  async function runExtractPrintedImage() {
+    if (busy) return;
+    if (!lastConvImage) {
+      UI().toast('اختر صورة مطبوعة أولاً.', 'warn');
+      return;
+    }
+    setBusy(true);
+    try {
+      setStatus('asCvStatus', 'جاري قراءة الصورة واستخراج النص...', 'info');
+      let rawText = '';
+      if (getGeminiConfig().key) {
+        rawText = await callGemini({
+          prompt: 'أنت محرك OCR وتحويل مستندات. اقرأ الصورة المطبوعة المرفقة بدقة تامة.\nإذا احتوت الصورة على جدول: أرجع الجدول فقط بصيغة TSV (كل صف في سطر، والأعمدة مفصولة بعلامة Tab) بدون أي شرح أو مقدمات.\nوإذا كانت الصورة تحتوي على فقرة نصية أو خطاب: أرجع النص كما هو بنفس لغته وترتيبه، وكل فقرة أو سطر منطقي في سطر منفصل، بدون أي تعليقات إضافية.',
+          imageDataUrl: lastConvImage.dataUrl,
+          imageMime: lastConvImage.mime,
+          temperature: 0.05,
+          maxOutputTokens: 8192
+        });
+      } else {
+        const langHint = $('asCvLang')?.value || 'auto';
+        const tessLang = langHint === 'auto' ? 'ara+eng' : (LANGS[langHint]?.tess || 'ara+eng');
+        setStatus('asCvStatus', 'جاري تحميل محرك قراءة الصور (أول مرة فقط)...', 'info');
+        const Tesseract = await loadTesseract();
+        setStatus('asCvStatus', `جاري استخراج النص من الصورة (${tessLang})...`, 'info');
+        const logger = (m) => {
+          if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
+            setStatus('asCvStatus', `جاري قراءة الصورة... ${Math.round(m.progress * 100)}%`, 'info');
+          }
+        };
+        let workerOk = false;
+        if (typeof Tesseract.createWorker === 'function') {
+          let worker;
+          try {
+            worker = await Tesseract.createWorker(tessLang, 1, { logger });
+            workerOk = true;
+            try { await worker.setParameters({ preserve_interword_spaces: '1' }); } catch {}
+            const res = await worker.recognize(lastConvImage.dataUrl);
+            rawText = res?.data?.text || '';
+          } catch (e) {
+            workerOk = false;
+            rawText = '';
+          } finally {
+            try { if (worker) await worker.terminate(); } catch {}
+          }
+        }
+        if (!workerOk) {
+          const res = await Tesseract.recognize(lastConvImage.dataUrl, tessLang, { logger });
+          rawText = res?.data?.text || '';
+        }
+      }
+      const text = normalizeExtractedText(rawText);
+      if (!text) throw new Error('لم يتم العثور على نص واضح داخل الصورة. جرّب صورة أوضح أو أضف مفتاح Gemini AI من الإعدادات.');
+      if ($('asCvOutput')) $('asCvOutput').value = text;
+      renderConvTablePreview();
+      setStatus('asCvStatus', 'تم استخراج النص بنجاح ✓ — يمكنك التعديل ثم التحميل كـ Excel أو Word أو PDF.', 'ok');
+      UI().toast('تم استخراج النص والجدول من الصورة!');
+    } catch (err) {
+      setStatus('asCvStatus', err.message || 'تعذّر استخراج النص من الصورة.', 'err');
+      UI().toast(err.message || 'تعذّر استخراج النص من الصورة.', 'error', 5000);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function exportConvExcel() {
+    const text = $('asCvOutput')?.value || '';
+    if (!text.trim()) { UI().toast('استخرج النص من الصورة أو اكتبه أولاً.', 'warn'); return; }
+    const parsed = parseRowsFromText(text);
+    if (!parsed.rows.length) { UI().toast('لا يوجد محتوى لتحويله إلى Excel.', 'warn'); return; }
+    try {
+      const useHeaderRow = parsed.firstRowFull && parsed.rows.length >= 2 && parsed.multiCount >= 2;
+      const headers = useHeaderRow
+        ? parsed.rows[0]
+        : Array.from({ length: parsed.maxCols }, (_, i) => `عمود ${i + 1}`);
+      const body = useHeaderRow ? parsed.rows.slice(1) : parsed.rows;
+      const res = EXP().exportExcelFromTables({
+        filename: convBaseName() + '-converted',
+        sheets: [{ name: 'بيانات الصورة', headers, rows: body }]
+      });
+      setStatus('asCvStatus', `تم تحويل الصورة إلى Excel بنجاح ✓ (${res.filename})`, 'ok');
+      UI().toast(`تم تحميل ملف Excel: ${res.filename}`);
+    } catch (err) {
+      UI().toast('تعذّر إنشاء ملف Excel: ' + err.message, 'error', 5000);
+    }
+  }
+
+  function exportConvWord() {
+    const text = $('asCvOutput')?.value || '';
+    if (!text.trim()) { UI().toast('استخرج النص من الصورة أو اكتبه أولاً.', 'warn'); return; }
+    const esc = UI().escapeHtml;
+    const dir = isRtlText(text) ? 'rtl' : 'ltr';
+    const align = dir === 'rtl' ? 'right' : 'left';
+    const parsed = parseRowsFromText(text);
+    const isTable = parsed.maxCols > 1 && parsed.multiCount >= 2;
+    let bodyHtml;
+    if (isTable) {
+      const cellStyle = `border:1pt solid #94a3b8;padding:5pt 8pt;font-size:12pt;text-align:${align};vertical-align:top;font-family:'Times New Roman','Cairo',Arial,sans-serif;`;
+      bodyHtml = `<table dir="${dir}" border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;width:100%;direction:${dir};">${parsed.rows.map((r, ri) => `<tr>${r.map((c) => `<td style="${cellStyle}${ri === 0 ? 'font-weight:bold;background:#f0fdfa;' : ''}">${esc(c) || '&nbsp;'}</td>`).join('')}</tr>`).join('')}</table>`;
+    } else {
+      const lines = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\t/g, '   ').trim()).filter(Boolean);
+      bodyHtml = lines.map((l) => `<p style="margin:6pt 0;font-size:13pt;line-height:1.7;text-align:${align};">${esc(l)}</p>`).join('');
+    }
+    const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="${dir === 'rtl' ? 'ar' : 'en'}" dir="${dir}">
+<head>
+<meta charset="UTF-8">
+<title>${esc(convBaseName())}</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: 'Times New Roman','Cairo',Arial,sans-serif; font-size: 13pt; direction: ${dir}; text-align: ${align}; color: #0f172a; margin: 0; padding: 0; }
+  table { border-collapse: collapse; width: 100%; }
+</style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+    const blob = new Blob(['\uFEFF' + html], { type: 'application/msword;charset=utf-8' });
+    const fname = `${convBaseName()}-converted.doc`;
+    EXP().downloadBlob(blob, fname);
+    setStatus('asCvStatus', `تم تحويل الصورة إلى Word بنجاح ✓ (${fname})`, 'ok');
+    UI().toast(`تم تحميل ملف Word: ${fname}`);
+  }
+
+  async function exportConvPdf() {
+    if (!lastConvImage) { UI().toast('اختر صورة مطبوعة أولاً.', 'warn'); return; }
+    if (!window.PDFLib) {
+      UI().toast('مكتبة pdf-lib غير محمّلة حالياً — تحقق من الاتصال بالإنترنت.', 'warn', 4500);
+      return;
+    }
+    try {
+      UI().toast('جاري تجهيز ملف PDF...');
+      const pdfDoc = await window.PDFLib.PDFDocument.create();
+      let img;
+      if (/^data:image\/png/i.test(lastConvImage.dataUrl)) {
+        img = await pdfDoc.embedPng(lastConvImage.dataUrl);
+      } else if (/^data:image\/jpe?g/i.test(lastConvImage.dataUrl)) {
+        img = await pdfDoc.embedJpg(lastConvImage.dataUrl);
+      } else {
+        const jpg = await imageToJpegDataUrl(lastConvImage.dataUrl);
+        img = await pdfDoc.embedJpg(jpg);
+      }
+      const pageW = 595.28;
+      const pageH = 841.89;
+      const margin = 20;
+      const page = pdfDoc.addPage([pageW, pageH]);
+      const scale = Math.min((pageW - margin * 2) / img.width, (pageH - margin * 2) / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      page.drawImage(img, { x: (pageW - w) / 2, y: (pageH - h) / 2, width: w, height: h });
+      const pdfBytes = await pdfDoc.save();
+      const fname = `${convBaseName()}.pdf`;
+      EXP().downloadBlob(new Blob([pdfBytes], { type: 'application/pdf' }), fname);
+      setStatus('asCvStatus', `تم تحويل الصورة إلى PDF بنجاح ✓ (${fname})`, 'ok');
+      UI().toast(`تم تحميل ملف PDF: ${fname}`);
+    } catch (err) {
+      UI().toast('تعذّر تصدير PDF: ' + err.message, 'error', 5000);
     }
   }
 
@@ -8932,10 +9342,41 @@ a { color: var(--primary-text); }
       lang: $('asSumOutLang').value === 'same' ? '' : $('asSumOutLang').value,
       filenameBase: 'p0p-summary'
     }));
+
+    // Printed image -> Excel / Word / PDF
+    const cvPick = () => $('asCvFileInput')?.click();
+    $('asCvBtnPickImg')?.addEventListener('click', cvPick);
+    $('asCvPreviewBox')?.addEventListener('click', cvPick);
+    $('asCvFileInput')?.addEventListener('change', async (e) => { await handleConvImageFile(e.target.files?.[0]); e.target.value = ''; });
+    const cvBox = $('asCvPreviewBox');
+    if (cvBox) {
+      cvBox.addEventListener('dragover', (e) => { e.preventDefault(); cvBox.classList.add('dragover'); });
+      cvBox.addEventListener('dragleave', () => cvBox.classList.remove('dragover'));
+      cvBox.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        cvBox.classList.remove('dragover');
+        await handleConvImageFile(e.dataTransfer?.files?.[0]);
+      });
+    }
+    $('asCvBtnClearImg')?.addEventListener('click', () => {
+      lastConvImage = null;
+      renderConvImagePreview();
+      renderConvTablePreview();
+      setStatus('asCvStatus', '', 'info');
+    });
+    $('asCvRun')?.addEventListener('click', runExtractPrintedImage);
+    $('asCvOutput')?.addEventListener('input', () => renderConvTablePreview());
+    $('asCvCopy')?.addEventListener('click', () => copyText($('asCvOutput')?.value));
+    $('asCvExportExcel')?.addEventListener('click', exportConvExcel);
+    $('asCvExportWord')?.addEventListener('click', exportConvWord);
+    $('asCvExportPdf')?.addEventListener('click', exportConvPdf);
   }
 
+  let initialized = false;
   function init() {
     if (!$('view-assistant')) return;
+    if (initialized) return;
+    initialized = true;
     if ($('asWrDate')) {
       $('asWrDate').value = UI().todayDMY();
       UI().bindDateControl('asWrDate');
